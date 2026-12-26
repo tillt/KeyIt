@@ -181,6 +181,7 @@ bool aggregate_logits_over_windows(const std::vector<float>& cqt,
                                    std::size_t bins,
                                    std::size_t frames,
                                    const KeyitConfig& config,
+                                   KeynetCoreMLSession& session,
                                    std::vector<float>* aggregated_logits,
                                    std::size_t* out_windows,
                                    std::string* error) {
@@ -250,7 +251,7 @@ bool aggregate_logits_over_windows(const std::vector<float>& cqt,
 
         std::vector<float> logits;
         std::string infer_error;
-        if (!run_keynet_coreml(window_input, config, &logits, &infer_error)) {
+        if (!session.predict(window_input, &logits, &infer_error)) {
             if (error) {
                 *error = "Windowed CoreML inference failed: " + infer_error;
             }
@@ -307,6 +308,7 @@ bool compute_section_voted_probs(const std::vector<float>& cqt,
                                  std::size_t bins,
                                  std::size_t frames,
                                  const KeyitConfig& config,
+                                 KeynetCoreMLSession& session,
                                  std::vector<float>* out_probs,
                                  std::string* error) {
     if (!out_probs) {
@@ -356,7 +358,7 @@ bool compute_section_voted_probs(const std::vector<float>& cqt,
         std::vector<float> sec_logits;
         std::size_t sec_windows = 0;
         std::string sec_err;
-        if (!aggregate_logits_over_windows(sec, bins, section_len, config, &sec_logits, &sec_windows, &sec_err)) {
+        if (!aggregate_logits_over_windows(sec, bins, section_len, config, session, &sec_logits, &sec_windows, &sec_err)) {
             continue;
         }
         const std::vector<float> sec_probs = softmax(sec_logits);

@@ -9,13 +9,24 @@
 
 #include "keyit/keyit.h"
 
+#include <memory>
 #include <vector>
 
 namespace keyit {
 
-bool run_keynet_coreml(const std::vector<float>& input_nchw,
-                       const KeyitConfig& config,
-                       std::vector<float>* logits,
-                       std::string* error);
+// One estimate shares a model across all its windows and section votes.
+class KeynetCoreMLSession {
+public:
+    explicit KeynetCoreMLSession(const KeyitConfig& config);
+    ~KeynetCoreMLSession();
+
+    bool predict(const std::vector<float>& input_nchw,
+                 std::vector<float>* logits,
+                 std::string* error);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
 
 } // namespace keyit

@@ -8,12 +8,13 @@
 #import <CoreML/CoreML.h>
 #import <Foundation/Foundation.h>
 
-#include "keyit/keyit.h"
+#include "coreml_internal.h"
 
 #include <algorithm>
 #include <cmath>
 #include <dlfcn.h>
 #include <iostream>
+#include <iterator>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -122,10 +123,23 @@ NSString* compute_unit_name(MLComputeUnits units) {
 
 } // namespace
 
-bool run_keynet_coreml(const std::vector<float>& input_nchw,
-                       const KeyitConfig& config,
-                       std::vector<float>* logits,
-                       std::string* error) {
+struct KeynetCoreMLSession::Impl {
+    explicit Impl(const KeyitConfig& cfg) : config(cfg) {}
+
+    const KeyitConfig config;
+    NSURL* model_url = nil;
+    MLModel* model = nil;
+    std::size_t unit_index = 0;
+};
+
+KeynetCoreMLSession::KeynetCoreMLSession(const KeyitConfig& config)
+    : impl_(std::make_unique<Impl>(config)) {}
+
+KeynetCoreMLSession::~KeynetCoreMLSession() = default;
+
+bool KeynetCoreMLSession::predict(const std::vector<float>& input_nchw,
+                                 std::vector<float>* logits,
+                                 std::string* error) {
     if (!logits) {
         if (error) {
             *error = "Internal error: logits output pointer is null";
@@ -134,28 +148,28 @@ bool run_keynet_coreml(const std::vector<float>& input_nchw,
     }
 
     @autoreleasepool {
-        NSString* model_path = resolve_model_path(config);
-        if (!model_path) {
-            if (error) {
-                *error = "CoreML model not found. Set --model, bundle keynet.mlmodelc in KeyIt.framework, or place keynet.mlmodelc in models/.";
-            }
-            return false;
-        }
-
-        NSURL* model_url = [NSURL fileURLWithPath:model_path];
+        const auto& config = impl_->config;
         NSError* ns_error = nil;
-        NSString* ext = model_url.pathExtension.lowercaseString;
-        if (![ext isEqualToString:@"mlmodelc"]) {
-            NSURL* compiled_url = [MLModel compileModelAtURL:model_url error:&ns_error];
-            if (!compiled_url || ns_error) {
+        if (!impl_->model_url) {
+            NSString* model_path = resolve_model_path(config);
+            if (!model_path) {
                 if (error) {
-                    *error = [[NSString stringWithFormat:@"Failed to compile model %@: %@",
-                               model_path,
-                               ns_error.localizedDescription] UTF8String];
+                    *error = "CoreML model not found. Set --model, bundle keynet.mlmodelc in KeyIt.framework, or place keynet.mlmodelc in models/.";
                 }
                 return false;
             }
-            model_url = compiled_url;
+            NSURL* url = [NSURL fileURLWithPath:model_path];
+            if (![url.pathExtension.lowercaseString isEqualToString:@"mlmodelc"]) {
+                url = [MLModel compileModelAtURL:url error:&ns_error];
+                if (!url || ns_error) {
+                    if (error) {
+                        *error = [[NSString stringWithFormat:@"Failed to compile model %@: %@",
+                                   model_path, ns_error.localizedDescription] UTF8String];
+                    }
+                    return false;
+                }
+            }
+            impl_->model_url = url;
         }
 
         if (config.cqt_bins == 0 || input_nchw.empty()) {
@@ -203,34 +217,29 @@ bool run_keynet_coreml(const std::vector<float>& input_nchw,
             return false;
         }
 
-        NSMutableArray<NSNumber*>* unit_candidates = [NSMutableArray array];
-        if (config.coreml_cpu_only) {
-            [unit_candidates addObject:@(MLComputeUnitsCPUOnly)];
-        } else {
-            // Prefer explicit accelerated paths first and fall back to CPU.
-            // MLComputeUnitsAll may trigger unstable behavior on some hosts.
-            [unit_candidates addObject:@(MLComputeUnitsCPUAndGPU)];
-            [unit_candidates addObject:@(MLComputeUnitsCPUAndNeuralEngine)];
-            [unit_candidates addObject:@(MLComputeUnitsCPUOnly)];
-        }
-
+        // Continue with the last successful backend, retaining the CPU fallback.
+        constexpr MLComputeUnits candidates[] = {
+            MLComputeUnitsCPUAndGPU, MLComputeUnitsCPUAndNeuralEngine, MLComputeUnitsCPUOnly
+        };
+        const auto first = config.coreml_cpu_only ? std::size(candidates) - 1 : impl_->unit_index;
         NSMutableArray<NSString*>* failures = [NSMutableArray array];
-        for (NSNumber* unit_number in unit_candidates) {
-            MLComputeUnits units = static_cast<MLComputeUnits>(unit_number.integerValue);
-            MLModelConfiguration* model_config = [[MLModelConfiguration alloc] init];
-            model_config.computeUnits = units;
-
-            ns_error = nil;
-            MLModel* model = [MLModel modelWithContentsOfURL:model_url
-                                               configuration:model_config
-                                                       error:&ns_error];
-            if (!model || ns_error) {
-                NSString* load_desc = ns_error.localizedDescription ? ns_error.localizedDescription : @"unknown error";
-                NSString* msg = [NSString stringWithFormat:@"%@: load failed: %@",
-                                 compute_unit_name(units),
-                                 load_desc];
-                [failures addObject:msg];
-                continue;
+        for (std::size_t i = first; i < std::size(candidates); ++i) {
+            const MLComputeUnits units = candidates[i];
+            MLModel* model = i == impl_->unit_index ? impl_->model : nil;
+            if (!model) {
+                MLModelConfiguration* model_config = [[MLModelConfiguration alloc] init];
+                model_config.computeUnits = units;
+                if (config.verbose) {
+                    std::cerr << "keyit: loading CoreML model for " << [compute_unit_name(units) UTF8String] << "\n";
+                }
+                ns_error = nil;
+                model = [MLModel modelWithContentsOfURL:impl_->model_url configuration:model_config error:&ns_error];
+                if (!model || ns_error) {
+                    NSString* detail = ns_error.localizedDescription;
+                    [failures addObject:[NSString stringWithFormat:@"%@: load failed: %@",
+                                         compute_unit_name(units), detail ? detail : @"unknown error"]];
+                    continue;
+                }
             }
 
             ns_error = nil;
@@ -264,6 +273,8 @@ bool run_keynet_coreml(const std::vector<float>& input_nchw,
                 continue;
             }
 
+            impl_->model = model;
+            impl_->unit_index = i;
             if (config.verbose) {
                 std::cerr << "keyit: CoreML compute units selected: "
                           << [compute_unit_name(units) UTF8String] << "\n";

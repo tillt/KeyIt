@@ -218,32 +218,20 @@ std::vector<float> resample_linear(const std::vector<float>& input,
 
     const double ratio = static_cast<double>(target_rate) / input_rate;
     const std::size_t out_size = static_cast<std::size_t>(std::llround(input.size() * ratio));
-    std::vector<float> out(out_size, 0.0f);
+    std::vector<float> out(out_size, input.back());
 
-    if (input.size() < 2 || out_size == 0) {
-        if (!input.empty() && !out.empty()) {
-            std::fill(out.begin(), out.end(), input.front());
+    // A long float ramp drifts and can round onto the last sample. Compute
+    // positions independently and hold the endpoint when no right neighbor exists.
+    const double step = input_rate / static_cast<double>(target_rate);
+    for (std::size_t i = 0; i < out_size; ++i) {
+        const double position = i * step;
+        const auto left = static_cast<std::size_t>(position);
+        if (left >= input.size() - 1) {
+            break;
         }
-        return out;
+        const float fraction = static_cast<float>(position - left);
+        out[i] = input[left] + fraction * (input[left + 1] - input[left]);
     }
-
-    std::vector<float> indices(out_size, 0.0f);
-    float start = 0.0f;
-    float step = static_cast<float>(1.0 / ratio);
-    vDSP_vramp(&start, &step, indices.data(), 1, static_cast<vDSP_Length>(out_size));
-
-    // Keep interpolation indices within [0, input_size - 1].
-    const float lo = 0.0f;
-    const float hi = static_cast<float>(input.size() - 1);
-    vDSP_vclip(indices.data(), 1, &lo, &hi, indices.data(), 1, static_cast<vDSP_Length>(out_size));
-
-    vDSP_vlint(input.data(),
-               indices.data(),
-               1,
-               out.data(),
-               1,
-               static_cast<vDSP_Length>(out_size),
-               static_cast<vDSP_Length>(input.size()));
 
     return out;
 }

@@ -45,6 +45,11 @@ Core path:
 8. optional section-voted probability blending (enabled by default)
 9. ambiguity margin / alternate prediction derivation
 
+The linear resampler computes each source position in double precision. It
+holds the final sample when interpolation would require a neighbor beyond
+the recording. Each estimate reuses one CoreML session across its windows
+and section votes. Concurrent estimates own separate sessions.
+
 Advanced knobs are exposed in `keyit::KeyitConfig` (`include/keyit/keyit.h`).
 
 ## Library API

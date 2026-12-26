@@ -15,6 +15,8 @@
 #include <vector>
 
 namespace keyit {
+class KeynetCoreMLSession;
+
 namespace analysis_internal {
 
 float clampf(float v, float lo, float hi);
@@ -32,6 +34,7 @@ bool aggregate_logits_over_windows(const std::vector<float>& cqt,
                                    std::size_t bins,
                                    std::size_t frames,
                                    const KeyitConfig& config,
+                                   KeynetCoreMLSession& session,
                                    std::vector<float>* aggregated_logits,
                                    std::size_t* out_windows,
                                    std::string* error);
@@ -40,6 +43,7 @@ bool compute_section_voted_probs(const std::vector<float>& cqt,
                                  std::size_t bins,
                                  std::size_t frames,
                                  const KeyitConfig& config,
+                                 KeynetCoreMLSession& session,
                                  std::vector<float>* out_probs,
                                  std::string* error);
 
