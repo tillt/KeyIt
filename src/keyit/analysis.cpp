@@ -8,6 +8,7 @@
 #include "keyit/keyit.h"
 #include "analysis_features_internal.h"
 #include "analysis_inference_internal.h"
+#include "coreml_internal.h"
 
 #include <algorithm>
 #include <chrono>
@@ -290,10 +291,12 @@ KeyEstimate estimate_key_from_samples(const std::vector<float>& samples,
     if (config.verbose) {
         std::cerr << "keyit: running CoreML inference...\n";
     }
+    KeynetCoreMLSession session(config);
     if (!analysis_internal::aggregate_logits_over_windows(cqt,
                                                           config.cqt_bins,
                                                           frames,
                                                           config,
+                                                          session,
                                                           &logits,
                                                           &windows,
                                                           &infer_error)) {
@@ -316,7 +319,8 @@ KeyEstimate estimate_key_from_samples(const std::vector<float>& samples,
 
     std::string section_error;
     std::vector<float> section_probs;
-    if (analysis_internal::compute_section_voted_probs(cqt, config.cqt_bins, frames, config, &section_probs, &section_error) &&
+    if (analysis_internal::compute_section_voted_probs(cqt, config.cqt_bins, frames, config, session,
+                                                      &section_probs, &section_error) &&
         section_probs.size() == probs.size()) {
         const float section_weight = analysis_internal::clampf(config.section_vote_weight, 0.0f, 0.8f);
         const float global_weight = 1.0f - section_weight;

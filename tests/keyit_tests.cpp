@@ -1,4 +1,5 @@
 #include "keyit/keyit.h"
+#include "keyit/analysis_features_internal.h"
 
 #include <cmath>
 #include <cstddef>
@@ -40,6 +41,30 @@ std::vector<float> make_sine(double sample_rate, double hz, double seconds) {
         out[i] = static_cast<float>(0.25 * std::sin(w * static_cast<double>(i)));
     }
     return out;
+}
+
+bool test_resampling_boundaries() {
+    using keyit::analysis_internal::resample_linear;
+    bool ok = true;
+    ok &= expect_true(resample_linear({0.0f, 1.0f}, 22050, 44100) ==
+                          std::vector<float>{0.0f, 0.5f, 1.0f, 1.0f},
+                      "upsampling holds the last sample without a right neighbor");
+    ok &= expect_true(resample_linear({0.25f}, 22050, 44100) ==
+                          std::vector<float>{0.25f, 0.25f},
+                      "single-sample input");
+
+    // Deep Scan crash at 344.32 s. The last 44.1 kHz position is 160/147
+    // samples from the end, even when a float ramp would round or drift past it.
+    std::vector<float> input(16'527'360, 0.0f);
+    input.back() = 1.0f;
+    const auto output = resample_linear(input, 48000, 44100);
+    ok &= expect_true(output.size() == 15'184'512, "48 kHz resampled length");
+    if (output.size() >= 2) {
+        ok &= expect_true(output[output.size() - 2] == 0.0f &&
+                          std::abs(output.back() - 134.0f / 147.0f) < 1e-6f,
+                          "last impulse is interpolated at its actual position");
+    }
+    return ok;
 }
 
 bool test_feature_shape_contract() {
@@ -95,6 +120,7 @@ bool test_feature_determinism() {
 int main() {
     bool ok = true;
     ok &= test_label_mapping();
+    ok &= test_resampling_boundaries();
     ok &= test_feature_shape_contract();
     ok &= test_feature_determinism();
 

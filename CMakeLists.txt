@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(keyit
-    VERSION 0.1.0
+    VERSION 0.3.1
     DESCRIPTION "Musical key detection for macOS using CoreML and Accelerate"
     LANGUAGES CXX OBJCXX)
 
@@ -77,7 +77,9 @@ if(APPLE)
         FRAMEWORK TRUE
         FRAMEWORK_VERSION A
         OUTPUT_NAME "KeyIt"
-        MACOSX_FRAMEWORK_IDENTIFIER "com.tilltoenshoff.keyit"
+        MACOSX_FRAMEWORK_IDENTIFIER "com.toenshoff.keyit"
+        MACOSX_FRAMEWORK_BUNDLE_VERSION "${PROJECT_VERSION}"
+        MACOSX_FRAMEWORK_SHORT_VERSION_STRING "${PROJECT_VERSION}"
         PUBLIC_HEADER "${KEYIT_PUBLIC_HEADERS}"
     )
 
@@ -116,6 +118,7 @@ enable_testing()
 add_executable(keyit_tests
     tests/keyit_tests.cpp
 )
+target_include_directories(keyit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 target_link_libraries(keyit_tests
     PRIVATE
